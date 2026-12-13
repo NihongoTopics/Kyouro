@@ -74,6 +74,16 @@ a:hover{color:#fff}
 
 .doc:focus{outline:none}
 .doc:focus-visible .sheet-1{outline:1px solid rgba(255,255,255,.55);outline-offset:2px}
+
+/* Tools: the thumbnail is an object, not a page, so it stands in the cell
+   without sheets. On hover it turns once more from its first frame. */
+.tool .stack{aspect-ratio:320/415}
+.tool .obj{position:relative;width:100%;height:100%}
+.tool .obj img{position:absolute;inset:0;width:100%;height:100%;display:block}
+.tool .obj .anim{visibility:hidden}
+.tool.playing .obj .anim{visibility:visible}
+.tool.playing .obj .still{visibility:hidden}
+.tool:focus-visible .obj{outline:1px solid rgba(255,255,255,.55);outline-offset:2px}
 </style>
 </head>
 <body>
@@ -310,7 +320,48 @@ a:hover{color:#fff}
       </div>
     </section>
 
+    <section class="cat" id="tools">
+      <h2>Tools</h2>
+      <div class="grid">
+        <a class="doc tool" href="tools/semcalc.html" data-turn="thumbnails/semcalc-turn.webp">
+          <div class="cell">
+            <div class="glow"></div>
+            <div class="stack">
+              <div class="obj"><img class="still" src="thumbnails/semcalc.png" alt=""><img class="anim" alt=""></div>
+            </div>
+          </div>
+          <div class="meta"><div class="title">SemCalc: Kyouro Semantics Calculator</div></div>
+        </a>
+      </div>
+    </section>
+
   </main>
 </div>
+<script>
+/* Play the turn of a tool's thumbnail from its first frame on each hover.
+   The file is fetched once; a fresh object URL restarts the animation. */
+(function(){
+  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  document.querySelectorAll('.tool[data-turn]').forEach(function(card){
+    var anim = card.querySelector('.anim'), blob = null, url = null, on = false;
+    function show(){ if (on) card.classList.add('playing'); }
+    function start(){
+      on = true;
+      var got = blob ? Promise.resolve(blob) : fetch(card.dataset.turn).then(function(r){ return r.blob(); }).then(function(b){ blob = b; return b; });
+      got.then(function(b){
+        if (!on) return;
+        if (url) URL.revokeObjectURL(url);
+        url = URL.createObjectURL(b);
+        anim.onload = show; anim.src = url;
+      }).catch(function(){ anim.onload = show; anim.src = card.dataset.turn; });
+    }
+    function stop(){ on = false; card.classList.remove('playing'); }
+    card.addEventListener('mouseenter', start);
+    card.addEventListener('mouseleave', stop);
+    card.addEventListener('focus', start);
+    card.addEventListener('blur', stop);
+  });
+})();
+</script>
 </body>
 </html>

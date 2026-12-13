@@ -76,10 +76,11 @@ a:hover{color:#fff}
 .doc:focus-visible .sheet-1{outline:1px solid rgba(255,255,255,.55);outline-offset:2px}
 
 /* Tools: the thumbnail is an object, not a page, so it stands in the cell
-   without sheets. On hover it turns once more from its first frame. */
+   without sheets. On hover it turns from its first frame, drawn frame by
+   frame on a canvas. */
 .tool .stack{aspect-ratio:320/415}
 .tool .obj{position:relative;width:100%;height:100%}
-.tool .obj img{position:absolute;inset:0;width:100%;height:100%;display:block}
+.tool .obj img,.tool .obj canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 .tool .obj .anim{visibility:hidden}
 .tool.playing .obj .anim{visibility:visible}
 .tool.playing .obj .still{visibility:hidden}
@@ -323,11 +324,11 @@ a:hover{color:#fff}
     <section class="cat" id="tools">
       <h2>Tools</h2>
       <div class="grid">
-        <a class="doc tool" href="tools/semcalc.html" data-turn="thumbnails/semcalc-turn.webp">
+        <a class="doc tool" href="tools/semcalc.html" data-sheet="thumbnails/semcalc-turn-sheet.webp" data-frames="72" data-cols="12" data-frame-ms="41">
           <div class="cell">
             <div class="glow"></div>
             <div class="stack">
-              <div class="obj"><img class="still" src="thumbnails/semcalc.png" alt=""><img class="anim" alt=""></div>
+              <div class="obj"><img class="still" src="thumbnails/semcalc.png" width="320" height="415" alt=""><canvas class="anim" width="320" height="415" aria-hidden="true"></canvas></div>
             </div>
           </div>
           <div class="meta"><div class="title">SemCalc: Kyouro Semantics Calculator</div></div>
@@ -338,28 +339,66 @@ a:hover{color:#fff}
   </main>
 </div>
 <script>
-/* Play the turn of a tool's thumbnail from its first frame on each hover.
-   The file is fetched once; a fresh object URL restarts the animation. */
+/* Turn a tool's thumbnail on hover, from its first frame each time.
+   All frames sit in one sheet image (data-cols across), fetched once after
+   the page has loaded, and are drawn on the canvas in time with the clock.
+   This does not depend on how a browser plays an animated image. */
 (function(){
-  if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
-  document.querySelectorAll('.tool[data-turn]').forEach(function(card){
-    var anim = card.querySelector('.anim'), blob = null, url = null, on = false;
-    function show(){ if (on) card.classList.add('playing'); }
-    function start(){
-      on = true;
-      var got = blob ? Promise.resolve(blob) : fetch(card.dataset.turn).then(function(r){ return r.blob(); }).then(function(b){ blob = b; return b; });
-      got.then(function(b){
-        if (!on) return;
-        if (url) URL.revokeObjectURL(url);
-        url = URL.createObjectURL(b);
-        anim.onload = show; anim.src = url;
-      }).catch(function(){ anim.onload = show; anim.src = card.dataset.turn; });
+  var reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)');
+  document.querySelectorAll('.tool[data-sheet]').forEach(function(card){
+    var canvas = card.querySelector('canvas.anim');
+    var ctx = canvas && canvas.getContext('2d');
+    if (!ctx) return;
+    var n = +card.dataset.frames, cols = +card.dataset.cols, ms = +card.dataset.frameMs;
+    var w = canvas.width, h = canvas.height;
+    var sheet = null, loading = null, hovering = false, raf = 0, t0 = 0, shown = -1;
+    function load(){
+      if (!loading) loading = new Promise(function(resolve, reject){
+        var img = new Image();
+        img.onload = function(){
+          var ready = img.decode ? img.decode().catch(function(){}) : Promise.resolve();
+          ready.then(function(){ sheet = img; resolve(); });
+        };
+        img.onerror = function(){ loading = null; reject(); };
+        img.src = card.dataset.sheet;
+      });
+      return loading;
     }
-    function stop(){ on = false; card.classList.remove('playing'); }
+    function draw(f){
+      if (f === shown) return;
+      shown = f;
+      ctx.clearRect(0, 0, w, h);
+      ctx.drawImage(sheet, (f % cols) * w, Math.floor(f / cols) * h, w, h, 0, 0, w, h);
+    }
+    function tick(now){
+      draw(Math.floor(Math.max(0, now - t0) / ms) % n);
+      raf = requestAnimationFrame(tick);
+    }
+    function play(){
+      cancelAnimationFrame(raf);
+      shown = -1; draw(0);
+      card.classList.add('playing');
+      t0 = performance.now();
+      raf = requestAnimationFrame(tick);
+    }
+    function start(){
+      if (reduce && reduce.matches) return;
+      hovering = true;
+      if (sheet) play();
+      else load().then(function(){ if (hovering) play(); }, function(){});
+    }
+    function stop(){
+      hovering = false;
+      cancelAnimationFrame(raf); raf = 0;
+      card.classList.remove('playing');
+    }
     card.addEventListener('mouseenter', start);
     card.addEventListener('mouseleave', stop);
     card.addEventListener('focus', start);
     card.addEventListener('blur', stop);
+    function preload(){ if (!(reduce && reduce.matches)) load().catch(function(){}); }
+    if (document.readyState === 'complete') preload();
+    else window.addEventListener('load', preload);
   });
 })();
 </script>

@@ -146,17 +146,46 @@
     return wrap;
   }
   // left edge of the rendered text of a form (glyphs, fraction lines, drawn delimiters)
+  // where the node's ink starts on screen: glyph boxes include side bearings
+  // (large brackets have wide ones), so each glyph is drawn on a canvas and
+  // its first inked column is found (canvas text metrics are not reliable in
+  // every browser)
+  const inkCv = document.createElement('canvas'), inkCtx = inkCv.getContext('2d', { willReadFrequently: true }), inkMemo = new Map();
+  function glyphInk(ch, font, px) {
+    const key = font + '|' + ch;
+    if (inkMemo.has(key)) return inkMemo.get(key);
+    const Z = 4, size = px * Z, pad = Math.ceil(size), W = Math.ceil(size * 4), H = Math.ceil(size * 3);
+    inkCv.width = W; inkCv.height = H;
+    inkCtx.font = font.replace(/[0-9.]+px/, size + 'px');
+    inkCtx.textBaseline = 'alphabetic';
+    inkCtx.fillStyle = '#000';
+    inkCtx.fillText(ch, pad, Math.ceil(size * 2));
+    const d = inkCtx.getImageData(0, 0, W, H).data;
+    let first = -1;
+    for (let x = 0; x < W && first < 0; x++) for (let y = 0; y < H; y++) if (d[(y * W + x) * 4 + 3] > 64) { first = x; break; }
+    const v = first < 0 ? null : (first - pad) / Z;
+    inkMemo.set(key, v);
+    return v;
+  }
   function inkLeft(el) {
     const k = el.querySelector('.katex-html') || el.firstChild;
     let l = Infinity;
     const w = document.createTreeWalker(k, NodeFilter.SHOW_TEXT);
     const rg = document.createRange();
     while (w.nextNode()) {
-      if (!w.currentNode.nodeValue.trim()) continue;
-      rg.selectNodeContents(w.currentNode);
-      for (const r of rg.getClientRects()) if (r.width > 0) l = Math.min(l, r.left);
+      const t = w.currentNode, v = t.nodeValue;
+      const cs = getComputedStyle(t.parentNode);
+      const font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
+      for (let i = 0; i < v.length; i++) {
+        if (!v[i].trim()) continue;
+        const off = glyphInk(v[i], font, parseFloat(cs.fontSize));
+        if (off === null) continue;
+        rg.setStart(t, i); rg.setEnd(t, i + 1);
+        const r = rg.getBoundingClientRect();
+        if (r.width > 0 || r.height > 0) l = Math.min(l, r.left + off);
+      }
     }
-    k.querySelectorAll('.frac-line, svg').forEach((e) => { const r = e.getBoundingClientRect(); if (r.width > 0) l = Math.min(l, r.left); });
+    k.querySelectorAll('.frac-line, svg path, svg line, svg rect').forEach((e) => { const r = e.getBoundingClientRect(); if (r.width > 0) l = Math.min(l, r.left); });
     return l === Infinity ? k.getBoundingClientRect().left : l;
   }
   function layoutTree(wrap) {
@@ -215,7 +244,9 @@
     box.style.height = Math.ceil(top[H] + Math.max(...items.filter((x) => x.h === H).map((x) => x.ht))) + 'px';
   }
   function layoutAll() { document.querySelectorAll('.tree').forEach(layoutTree); }
-  window.addEventListener('load', layoutAll);
+  // a glyph drawn before its font loaded was measured in a fallback font
+  function relayoutAll() { inkMemo.clear(); layoutAll(); }
+  window.addEventListener('load', relayoutAll);
 
   function list(cls, arr) {
     const ul = document.createElement('ul'); ul.className = cls;
@@ -295,7 +326,7 @@
       res.partial.forEach((p) => { if (!p.leaf) out.appendChild(treeTable(p)); });
     }
     layoutAll();
-    if (document.fonts && document.fonts.ready) document.fonts.ready.then(layoutAll);
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(relayoutAll);
     $('latex').value = res.ok ? latexExport(res) : '';
     try { window.history.replaceState(null, '', shareURL()); } catch (e) { /* file:// in some browsers */ }
   }

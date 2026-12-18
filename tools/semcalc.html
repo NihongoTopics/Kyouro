@@ -6,7 +6,7 @@
 <title>Kyouro Semantics Calculator (SemCalc)</title>
 <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.css" integrity="sha384-nB0miv6/jRmo5UMMR1wu3Gz6NLsoTkbqJghGIsx//Rlm+ZU03BU6SQNC66uf4l5+" crossorigin="anonymous">
 <script defer src="https://cdn.jsdelivr.net/npm/katex@0.16.11/dist/katex.min.js" integrity="sha384-7zkQWkzuo3B5mTepMUcHkMB5jZaolc2xDwL6VFqjFALcbeS9Ggm/Yr2r3Dy4lfFg" crossorigin="anonymous"></script>
-<script src="semcalc-core.js?v=2026-12-18"></script>
+<script src="semcalc-core.js"></script>
 <style>
   :root { --fg: #222; --muted: #666; --line: #ccc; --bg2: #f6f6f4; --err: #a00; --warn: #8a5a00; --ok: #276227; }
   body { font-family: Georgia, "Times New Roman", serif; color: var(--fg); max-width: 1100px; margin: 1.5em auto; padding: 0 1em; line-height: 1.45; }
@@ -21,9 +21,9 @@
   .row { display: flex; flex-wrap: wrap; gap: .6em; align-items: center; margin: .6em 0; }
   button { padding: .35em .9em; cursor: pointer; }
   .tree { overflow-x: auto; background: var(--bg2); padding: .6em; border-radius: 6px; }
-  .tree table { border-collapse: separate; border-spacing: 0; }
+  .tree table { border-collapse: collapse; }
   .tree td { text-align: center; padding: .25em .6em; vertical-align: top; white-space: nowrap; }
-  .tree td.node, .tree td.line { border-top: 1px solid #999; }
+  .tree td.node { border-top: 1px solid #999; }
   .tree td.leaf { font-weight: normal; }
   .rule { display: block; font-size: 11px; color: var(--muted); font-family: sans-serif; }
   .box { background: var(--bg2); padding: .6em .9em; border-radius: 6px; overflow-x: auto; margin: .4em 0; }
@@ -123,19 +123,29 @@
 
   // tree as a grid: terminals on top, each parent under its daughters (p. abstainer)
   function treeTable(d, ntok) {
+    const items = [];
+    (function walk(x) {
+      if (x.leaf) { x.h = 0; items.push(x); return 0; }
+      const h = Math.max(walk(x.left), walk(x.right)) + 1;
+      x.h = h; items.push(x); return h;
+    })(d);
+    const H = d.h;
     const table = document.createElement('table');
-    for (const row of S.treeGrid(d, ntok)) {
+    for (let h = 0; h <= H; h++) {
       const tr = document.createElement('tr');
-      for (const c of row) {
+      const here = items.filter((x) => x.h === h).sort((a, b) => a.i - b.i);
+      let col = 0;
+      for (const x of here) {
+        if (x.i > col) { const td = document.createElement('td'); td.colSpan = x.i - col; tr.appendChild(td); }
         const td = document.createElement('td');
-        td.colSpan = c.j - c.i;
-        if (c.kind === 'leaf' || c.kind === 'node') {
-          td.className = c.kind;
-          td.appendChild(tex(nodeTex(c.x.node)));
-          if (c.kind === 'node') { const r = document.createElement('span'); r.className = 'rule'; r.textContent = c.x.rule; td.appendChild(r); }
-        } else if (c.kind === 'line') td.className = 'line';
+        td.colSpan = x.j - x.i;
+        td.className = x.leaf ? 'leaf' : 'node';
+        td.appendChild(tex(nodeTex(x.node)));
+        if (!x.leaf) { const r = document.createElement('span'); r.className = 'rule'; r.textContent = x.rule; td.appendChild(r); }
         tr.appendChild(td);
+        col = x.j;
       }
+      if (col < ntok) { const td = document.createElement('td'); td.colSpan = ntok - col; tr.appendChild(td); }
       table.appendChild(tr);
     }
     const wrap = document.createElement('div'); wrap.className = 'tree'; wrap.appendChild(table);

@@ -869,43 +869,8 @@
     return '\\underset{' + renderNode(d.node)[1] + '}{' + treeLatex(d.left) + '\\quad ' + treeLatex(d.right) + '}';
   }
 
-  // Layout of a derivation tree as a grid of base columns: terminals on top and
-  // each parent below its daughters (p. abstainer), one row per height.
-  // A cell is { i, j, kind, x }: kind 'leaf' or 'node' holds the node x, kind
-  // 'line' is a stretch of a node's line with no content, and 'gap' is empty.
-  // A node's line covers its whole span, i to j. A root (a node made by merging
-  // a node with a mood, S,M:ROOT) is written under the node it finalizes, with
-  // the mood after its bracket, as in every tree of the volume (pp. elegance,
-  // friction, hammer, ibuprofen, stardust, surrealism); its line still runs on
-  // over the mood's column, the root's other daughter.
-  function treeGrid(d, ntok) {
-    const items = [];
-    (function walk(x) {
-      if (x.leaf) { x.h = 0; items.push(x); return 0; }
-      const h = Math.max(walk(x.left), walk(x.right)) + 1;
-      x.h = h; items.push(x); return h;
-    })(d);
-    const rows = [];
-    for (let h = 0; h <= d.h; h++) {
-      const row = [];
-      let col = 0;
-      for (const x of items.filter((y) => y.h === h).sort((a, b) => a.i - b.i)) {
-        if (x.i > col) row.push({ i: col, j: x.i, kind: 'gap' });
-        const mood = !x.leaf && x.right.leaf && x.right.node.t === 'M';
-        if (mood) {
-          row.push({ i: x.i, j: x.left.j, kind: 'node', x });
-          row.push({ i: x.right.i, j: x.j, kind: 'line', x });
-        } else row.push({ i: x.i, j: x.j, kind: x.leaf ? 'leaf' : 'node', x });
-        col = x.j;
-      }
-      if (col < ntok) row.push({ i: col, j: ntok, kind: 'gap' });
-      rows.push(row);
-    }
-    return rows;
-  }
-
   return {
-    calculate, tokenize, renderNode, renderLine, renderOp, treeLatex, treeGrid, typeOf, rhipidial, SemError,
+    calculate, tokenize, renderNode, renderLine, renderOp, treeLatex, typeOf, rhipidial, SemError,
     MOODS,
   };
 });

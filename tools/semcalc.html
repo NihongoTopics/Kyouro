@@ -21,10 +21,9 @@
   .row { display: flex; flex-wrap: wrap; gap: .6em; align-items: center; margin: .6em 0; }
   button { padding: .35em .9em; cursor: pointer; }
   .tree { overflow-x: auto; background: var(--bg2); padding: .6em; border-radius: 6px; }
-  .tree table { border-collapse: collapse; }
-  .tree td { text-align: center; padding: .25em .6em; vertical-align: top; white-space: nowrap; }
-  .tree td.node { border-top: 1px solid #999; }
-  .tree td.leaf { font-weight: normal; }
+  .tree .tbox { position: relative; }
+  .tree .tc { position: absolute; white-space: nowrap; }
+  .tree .tl { position: absolute; border-top: 1px solid #999; }
   .rule { display: block; font-size: 11px; color: var(--muted); font-family: sans-serif; }
   .box { background: var(--bg2); padding: .6em .9em; border-radius: 6px; overflow-x: auto; margin: .4em 0; }
   .label { font-variant: small-caps; color: var(--muted); display: inline-block; min-width: 7em; }
@@ -117,40 +116,106 @@
   }
   function nodeTex(n) {
     const t = S.renderNode(n)[1];
-    if (n.raw) return S.renderNode(n.raw)[1] + ' = ' + t;
     return t;
   }
 
-  // tree as a grid: terminals on top, each parent under its daughters (p. abstainer)
-  function treeTable(d, ntok) {
+  // Tree notation (Semantics p. abstainer, after Proposing p. glucose; Concatenation p. 4):
+  // terminals on top, "a parent node is placed below its daughters", "shifted to the right
+  // from the left daughter". One rule for every node: its text starts one indent to the right
+  // of its left daughter's text, on a row below both daughters. Positions are measured from
+  // the rendered text, so the rule holds whatever the width of each form.
+  function treeTable(d) {
     const items = [];
     (function walk(x) {
       if (x.leaf) { x.h = 0; items.push(x); return 0; }
       const h = Math.max(walk(x.left), walk(x.right)) + 1;
       x.h = h; items.push(x); return h;
     })(d);
-    const H = d.h;
-    const table = document.createElement('table');
-    for (let h = 0; h <= H; h++) {
-      const tr = document.createElement('tr');
-      const here = items.filter((x) => x.h === h).sort((a, b) => a.i - b.i);
-      let col = 0;
-      for (const x of here) {
-        if (x.i > col) { const td = document.createElement('td'); td.colSpan = x.i - col; tr.appendChild(td); }
-        const td = document.createElement('td');
-        td.colSpan = x.j - x.i;
-        td.className = x.leaf ? 'leaf' : 'node';
-        td.appendChild(tex(nodeTex(x.node)));
-        if (!x.leaf) { const r = document.createElement('span'); r.className = 'rule'; r.textContent = x.rule; td.appendChild(r); }
-        tr.appendChild(td);
-        col = x.j;
-      }
-      if (col < ntok) { const td = document.createElement('td'); td.colSpan = ntok - col; tr.appendChild(td); }
-      table.appendChild(tr);
+    const wrap = document.createElement('div'); wrap.className = 'tree';
+    const box = document.createElement('div'); box.className = 'tbox'; wrap.appendChild(box);
+    for (const x of items) {
+      const c = document.createElement('div');
+      c.className = 'tc ' + (x.leaf ? 'leaf' : 'node');
+      c.dataset.i = x.i; c.dataset.j = x.j; c.dataset.h = x.h;
+      if (!x.leaf) c.dataset.split = x.left.j;
+      c.appendChild(tex(nodeTex(x.node)));
+      if (!x.leaf) { const r = document.createElement('span'); r.className = 'rule'; r.textContent = x.rule; c.appendChild(r); }
+      c._x = x; x.cell = c; box.appendChild(c);
     }
-    const wrap = document.createElement('div'); wrap.className = 'tree'; wrap.appendChild(table);
+    wrap._root = d; wrap._items = items;
     return wrap;
   }
+  // left edge of the rendered text of a form (glyphs, fraction lines, drawn delimiters)
+  function inkLeft(el) {
+    const k = el.querySelector('.katex-html') || el.firstChild;
+    let l = Infinity;
+    const w = document.createTreeWalker(k, NodeFilter.SHOW_TEXT);
+    const rg = document.createRange();
+    while (w.nextNode()) {
+      if (!w.currentNode.nodeValue.trim()) continue;
+      rg.selectNodeContents(w.currentNode);
+      for (const r of rg.getClientRects()) if (r.width > 0) l = Math.min(l, r.left);
+    }
+    k.querySelectorAll('.frac-line, svg').forEach((e) => { const r = e.getBoundingClientRect(); if (r.width > 0) l = Math.min(l, r.left); });
+    return l === Infinity ? k.getBoundingClientRect().left : l;
+  }
+  function layoutTree(wrap) {
+    const box = wrap.firstChild, items = wrap._items;
+    if (!items || !box.isConnected) return;
+    const em = parseFloat(getComputedStyle(box).fontSize);
+    const IND = 1.2 * em, GAP = 1.2 * em, VGAP = .5 * em;
+    for (const x of items) { x.cell.style.left = '0px'; x.cell.style.top = '0px'; }
+    for (const x of items) {
+      const r = x.cell.getBoundingClientRect();
+      x.off = inkLeft(x.cell) - r.left; x.w = r.width; x.ht = r.height;
+    }
+    const leaves = items.filter((x) => x.leaf).sort((a, b) => a.i - b.i);
+    const extra = new Map();
+    const H = wrap._root.h;
+    let tries = 0;
+    for (;;) {
+      // terminals: left to right, GAP between forms; extra space where a row below needs it
+      let right = 0;
+      leaves.forEach((x, n) => {
+        const left = n ? right + GAP + (extra.get(x.i) || 0) : 0;
+        x.ink = left + x.off; right = left + x.w;
+      });
+      // every parent: one indent right of its left daughter
+      const place = (x) => { if (x.leaf) return x.ink; place(x.right); x.ink = place(x.left) + IND; return x.ink; };
+      place(wrap._root);
+      let bad = false;
+      for (let h = 1; h <= H && !bad; h++) {
+        const row = items.filter((x) => x.h === h).sort((a, b) => a.i - b.i);
+        for (let n = 1; n < row.length; n++) {
+          const a = row[n - 1], b = row[n];
+          const need = (a.ink - a.off + a.w + GAP) - (b.ink - b.off);
+          if (need > 0.5) { extra.set(b.i, (extra.get(b.i) || 0) + need); bad = true; break; }
+        }
+      }
+      if (!bad || ++tries > 200) break;
+    }
+    // rows: each row below everything in the rows above
+    const top = [0];
+    for (let h = 1; h <= H; h++) top[h] = top[h - 1] + Math.max(...items.filter((x) => x.h === h - 1).map((x) => x.ht)) + VGAP;
+    box.querySelectorAll('.tl').forEach((e) => e.remove());
+    let maxR = 0;
+    const span = (x) => { const r = x.ink - x.off + x.w; return x.leaf ? [x.ink - x.off, r] : [span(x.left)[0], Math.max(r, span(x.left)[1], span(x.right)[1])]; };
+    for (const x of items) {
+      x.cell.style.left = (x.ink - x.off) + 'px';
+      x.cell.style.top = top[x.h] + 'px';
+      maxR = Math.max(maxR, x.ink - x.off + x.w);
+      if (!x.leaf) {
+        const [a, b] = span(x);
+        const ln = document.createElement('div'); ln.className = 'tl';
+        ln.style.left = (a - .3 * em) + 'px'; ln.style.width = (b - a + .6 * em) + 'px'; ln.style.top = (top[x.h] - VGAP / 2) + 'px';
+        box.insertBefore(ln, box.firstChild);
+      }
+    }
+    box.style.width = Math.ceil(maxR) + 'px';
+    box.style.height = Math.ceil(top[H] + Math.max(...items.filter((x) => x.h === H).map((x) => x.ht))) + 'px';
+  }
+  function layoutAll() { document.querySelectorAll('.tree').forEach(layoutTree); }
+  window.addEventListener('load', layoutAll);
 
   function list(cls, arr) {
     const ul = document.createElement('ul'); ul.className = cls;
@@ -207,7 +272,7 @@
     if (res.warnings.length) { out.appendChild(h('h2', 'Warnings')); out.appendChild(list('warnings', res.warnings)); }
     res.derivations.forEach((d, k) => {
       out.appendChild(h('h2', res.derivations.length > 1 ? 'Derivation ' + (k + 1) : 'Derivation'));
-      out.appendChild(treeTable(d.tree, res.tokens.length));
+      out.appendChild(treeTable(d.tree));
       d.clauses.forEach((c, ci) => {
         if (d.clauses.length > 1) out.appendChild(h('h3', c.relative ? 'Relative clause' : 'Main clause'));
         out.appendChild(line('root', c.rootTex));
@@ -227,8 +292,10 @@
     });
     if (!res.ok && res.partial) {
       out.appendChild(h('h2', 'Largest pieces that do derive'));
-      res.partial.forEach((p) => { if (!p.leaf) out.appendChild(treeTable(p, res.tokens.length)); });
+      res.partial.forEach((p) => { if (!p.leaf) out.appendChild(treeTable(p)); });
     }
+    layoutAll();
+    if (document.fonts && document.fonts.ready) document.fonts.ready.then(layoutAll);
     $('latex').value = res.ok ? latexExport(res) : '';
     try { window.history.replaceState(null, '', shareURL()); } catch (e) { /* file:// in some browsers */ }
   }

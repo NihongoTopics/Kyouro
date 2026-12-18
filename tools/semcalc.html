@@ -25,6 +25,7 @@
   .tree td { text-align: center; padding: .25em .6em; vertical-align: top; white-space: nowrap; }
   .tree td.node { border-top: 1px solid #999; }
   .tree td.leaf { font-weight: normal; }
+  .tree td.rowlabel { text-align: left; vertical-align: middle; padding-left: .3em; }
   .rule { display: block; font-size: 11px; color: var(--muted); font-family: sans-serif; }
   .box { background: var(--bg2); padding: .6em .9em; border-radius: 6px; overflow-x: auto; margin: .4em 0; }
   .label { font-variant: small-caps; color: var(--muted); display: inline-block; min-width: 7em; }
@@ -131,9 +132,17 @@
     })(d);
     const H = d.h;
     const table = document.createElement('table');
+    // the root row carries the label ROOT in a column on the left (pp. hammer, stardust, usher)
+    const isRoot = (x) => !x.leaf && x.node.t === 'ROOT';
+    const labelled = items.some(isRoot);
     for (let h = 0; h <= H; h++) {
       const tr = document.createElement('tr');
       const here = items.filter((x) => x.h === h).sort((a, b) => a.i - b.i);
+      if (labelled) {
+        const td = document.createElement('td'); td.className = 'rowlabel';
+        if (here.some(isRoot)) { const l = document.createElement('span'); l.className = 'label'; l.textContent = 'root'; td.appendChild(l); }
+        tr.appendChild(td);
+      }
       let col = 0;
       for (const x of here) {
         if (x.i > col) { const td = document.createElement('td'); td.colSpan = x.i - col; tr.appendChild(td); }
@@ -210,7 +219,6 @@
       out.appendChild(treeTable(d.tree, res.tokens.length));
       d.clauses.forEach((c, ci) => {
         if (d.clauses.length > 1) out.appendChild(h('h3', c.relative ? 'Relative clause' : 'Main clause'));
-        out.appendChild(line('root', c.rootTex));
         out.appendChild(line('proposal', c.proposalTex));
         if (c.exhaustive.length) {
           const p = h('p'); p.className = 'sub';
